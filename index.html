@@ -26,6 +26,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,400;0,500;1,400&family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,700;1,9..144,400&display=swap" rel="stylesheet"/>
 
+<!-- Pi Network SDK -->
+<script src="https://sdk.minepi.com/pi-sdk.js"></script>
+
 <style>
 /* ══════════════════════════════════════════
    CSS VARIABLES
@@ -345,269 +348,6 @@ mark.hi{background:rgba(255,209,102,.3);color:inherit;border-radius:2px}
 }
 </style>
 </head>
-  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
-
-<script>
-/* ══════════════════════════════════════════════
-   PI NETWORK AUTH
-══════════════════════════════════════════════ */
-
-var PI_USER = null;
-var PI_ACCESS_TOKEN = null;
-var PI_READY = false;
-
-/* ─────────────────────────────────────────────
-   Initialize Pi SDK
-───────────────────────────────────────────── */
-async function initPiAuth() {
-
-  try {
-
-    await Pi.init({
-      version: "2.0",
-      sandbox: false
-    });
-
-    PI_READY = true;
-
-    console.log('[Pi] SDK Initialized');
-
-    // Auto authenticate
-    await authenticatePiUser();
-
-  } catch(err) {
-
-    console.error('[Pi Init Error]', err);
-
-  }
-
-}
-
-/* ─────────────────────────────────────────────
-   Authenticate User
-───────────────────────────────────────────── */
-async function authenticatePiUser() {
-
-  try {
-
-    if (!PI_READY) {
-      await initPiAuth();
-      return;
-    }
-
-    const scopes = ['username'];
-
-    const authResult = await Pi.authenticate(
-      scopes,
-      onIncompletePaymentFound
-    );
-
-    console.log(
-      '[Pi Auth Success]',
-      authResult
-    );
-
-    PI_USER = authResult.user;
-    PI_ACCESS_TOKEN =
-      authResult.accessToken;
-
-    // Save locally
-    localStorage.setItem(
-      'pi_user',
-      JSON.stringify(PI_USER)
-    );
-
-    localStorage.setItem(
-      'pi_access_token',
-      PI_ACCESS_TOKEN
-    );
-
-    // Verify token
-    await verifyPiAccessToken(
-      PI_ACCESS_TOKEN
-    );
-
-    // Apply identity
-    applyPiIdentity();
-
-  } catch(err) {
-
-    console.error(
-      '[Pi Auth Failed]',
-      err
-    );
-
-  }
-
-}
-
-/* ─────────────────────────────────────────────
-   Verify Access Token
-───────────────────────────────────────────── */
-async function verifyPiAccessToken(
-  accessToken
-) {
-
-  try {
-
-    const response = await fetch(
-      'https://api.minepi.com/v2/me',
-      {
-        method: 'GET',
-        headers: {
-          Authorization:
-            'Bearer ' + accessToken
-        }
-      }
-    );
-
-    const userData =
-      await response.json();
-
-    console.log(
-      '[Pi Verify Success]',
-      userData
-    );
-
-    if (
-      !userData ||
-      !userData.username
-    ) {
-
-      throw new Error(
-        'Invalid Pi User'
-      );
-
-    }
-
-    localStorage.setItem(
-      'pi_verified_user',
-      JSON.stringify(userData)
-    );
-
-  } catch(err) {
-
-    console.error(
-      '[Pi Verify Failed]',
-      err
-    );
-
-  }
-
-}
-
-/* ─────────────────────────────────────────────
-   Apply Pi Identity To TalkChatt
-───────────────────────────────────────────── */
-function applyPiIdentity() {
-
-  if (!PI_USER) return;
-
-  // Set TalkChatt identity
-  localStorage.setItem(
-    'tc_userName',
-    PI_USER.username
-  );
-
-  // Permanent Pi-based ID
-  if (
-    !localStorage.getItem(
-      'tc_userId'
-    )
-  ) {
-
-    localStorage.setItem(
-      'tc_userId',
-      'pi_' + PI_USER.uid
-    );
-
-  }
-
-  // Default color
-  if (
-    !localStorage.getItem(
-      'tc_color'
-    )
-  ) {
-
-    localStorage.setItem(
-      'tc_color',
-      '#2ee8c0'
-    );
-
-  }
-
-  // Update username UI
-  var userLabel =
-    document.getElementById(
-      'user-name-label'
-    );
-
-  if (userLabel) {
-
-    userLabel.textContent =
-      PI_USER.username + ' 🟣';
-
-  }
-
-  // Update avatar UI
-  var avatar =
-    document.getElementById(
-      'user-avatar'
-    );
-
-  if (
-    avatar &&
-    typeof getInitials === 'function'
-  ) {
-
-    avatar.textContent =
-      getInitials(
-        PI_USER.username
-      );
-
-    avatar.style.background =
-      '#2ee8c0';
-
-  }
-
-}
-
-/* ─────────────────────────────────────────────
-   Payment Callback
-───────────────────────────────────────────── */
-function onIncompletePaymentFound(
-  payment
-) {
-
-  console.log(
-    '[Incomplete Payment]',
-    payment
-  );
-
-}
-
-/* ─────────────────────────────────────────────
-   Manual Login Support
-───────────────────────────────────────────── */
-async function manualPiLogin() {
-
-  await authenticatePiUser();
-
-}
-
-/* ─────────────────────────────────────────────
-   Start Automatically
-───────────────────────────────────────────── */
-window.addEventListener(
-  'DOMContentLoaded',
-  function () {
-
-    initPiAuth();
-
-  }
-);
-</script>
 <body>
 
 <!-- ── Loading ──────────────────────────────── -->
@@ -693,25 +433,26 @@ window.addEventListener(
         <div id="user-avatar"></div>
         <span id="user-name-label">…</span>
       </div>
+      <button
+        id="pi-login-btn"
+        onclick="manualPiLogin()"
+        style="
+          width:100%;
+          margin-top:10px;
+          background:#2ee8c0;
+          color:#0e0e12;
+          border:none;
+          border-radius:8px;
+          padding:10px;
+          font-family:var(--font-mono);
+          font-size:12px;
+          font-weight:700;
+          cursor:pointer;
+        "
+      >
+        Sign In With Pi
+      </button>
     </div>
-    <button
-onclick="manualPiLogin()"
-style="
-width:100%;
-margin-top:10px;
-background:#2ee8c0;
-color:#0e0e12;
-border:none;
-border-radius:8px;
-padding:10px;
-font-family:var(--font-mono);
-font-size:12px;
-font-weight:700;
-cursor:pointer;
-"
->
-Sign In With Pi
-</button>
 
     <div id="search-panel">
       <input id="search-input" type="search" placeholder="Search messages…"
@@ -786,6 +527,12 @@ var S = {
   logoTimer:   null,
 };
 
+var PI_USER = null;
+var PI_ACCESS_TOKEN = null;
+var PI_READY = false;
+
+function noop() {}
+
 /* ══════════════════════════════════════════════
    API
    Key points for GAS cross-origin calls:
@@ -802,611 +549,142 @@ function api(payload, ok, fail) {
   })
   .then(function(r) { return r.text(); })
   .then(function(t) {
-    if (!t || !t.trim()) { (ok||noop)([]); return; }
+    if (!t || !t.trim()) { (ok || noop)([]); return; }
 
-    // GAS sometimes returns JSON wrapped inside HTML — extract it
     var clean = t.trim();
-
-    // If it looks like HTML, dig out the JSON
     if (clean.charAt(0) !== '{' && clean.charAt(0) !== '[') {
-      // Try to find JSON object or array anywhere in the response
       var objStart = clean.indexOf('{');
       var arrStart = clean.indexOf('[');
       var start = -1;
-      if (objStart >= 0 && (arrStart < 0 || objStart < arrStart)) start = objStart;
-      else if (arrStart >= 0) start = arrStart;
+      if (objStart !== -1 && arrStart !== -1) start = Math.min(objStart, arrStart);
+      else start = Math.max(objStart, arrStart);
 
-      if (start >= 0) {
+      if (start !== -1) {
         clean = clean.slice(start);
-        // Trim any trailing HTML after the JSON
-        var depth = 0, end = 0;
-        var opener = clean.charAt(0), closer = opener === '{' ? '}' : ']';
-        for (var i = 0; i < clean.length; i++) {
-          if (clean[i] === opener) depth++;
-          else if (clean[i] === closer) { depth--; if (depth === 0) { end = i; break; } }
-        }
-        clean = clean.slice(0, end + 1);
-      } else {
-        // No JSON found — check for known GAS error pages
-        if (t.indexOf('Authorization') >= 0 || t.indexOf('Sign in') >= 0) {
-          (fail||noop)('GAS access denied — set deployment to "Anyone"'); return;
-        }
-        if (t.indexOf('Script') >= 0 && t.indexOf('not found') >= 0) {
-          (fail||noop)('GAS function missing — redeploy Code.gs'); return;
-        }
-        // Empty or unknown — treat as empty success (no new messages)
-        (ok||noop)([]); return;
+        var lastBrace = Math.max(clean.lastIndexOf('}'), clean.lastIndexOf(']'));
+        if (lastBrace !== -1) clean = clean.slice(0, lastBrace + 1);
       }
     }
 
     try {
-      var d = JSON.parse(clean);
-      if (d && d.error) { (fail||noop)(d.error); return; }
-      (ok||noop)(d);
-    } catch(e) {
-      // JSON parse failed — log and treat as empty
-      console.warn('[TalkChatt] JSON parse failed:', clean.slice(0,100));
-      (ok||noop)([]);
+      var parsed = JSON.parse(clean);
+      (ok || noop)(parsed);
+    } catch (parseErr) {
+      (ok || noop)(clean);
     }
   })
-  .catch(function(e) {
-    console.error('[TalkChatt API] ' + (payload.action||'?') + ':', e.message);
-    (fail||noop)(e.message);
-  });
-}
-function noop(){}
-
-/* ══════════════════════════════════════════════
-   BOOT
-══════════════════════════════════════════════ */
-(function boot() {
-  // Apply saved theme
-  var t = localStorage.getItem('tc_theme');
-  if (t) S.theme = t;
-  applyTheme(S.theme);
-
-  var uid  = localStorage.getItem('tc_userId');
-  var name = localStorage.getItem('tc_userName');
-
-  // ── Shiva / owner: skip onboarding entirely ──
-  if (uid === OWNER_ID) {
-    S.currentUser = OWNER_ID;
-    S.isAdmin     = true;
-    if (!name) {
-      localStorage.setItem('tc_userName', 'Shiva');
-      localStorage.setItem('tc_color',    '#2ee8c0');
-    }
-    startApp();
-    return;
-  }
-
-  // ── Returning user ──
-  if (uid && name) {
-    S.currentUser = uid;
-    S.isAdmin     = false;
-    startApp();
-    return;
-  }
-
-  // ── First time: show onboarding ──
-  document.getElementById('onboard-overlay').classList.remove('hidden');
-  setTimeout(function(){ document.getElementById('onboard-name').focus(); }, 400);
-})();
-
-/* ══════════════════════════════════════════════
-   ONBOARDING
-══════════════════════════════════════════════ */
-function submitOnboard() {
-  var name  = document.getElementById('onboard-name').value.trim();
-  var errEl = document.getElementById('onboard-error');
-  var btn   = document.getElementById('onboard-btn');
-
-  if (!name)          { errEl.textContent = 'Please enter your name'; return; }
-  if (name.length < 2){ errEl.textContent = 'At least 2 characters'; return; }
-  errEl.textContent = '';
-  btn.disabled   = true;
-  btn.textContent = 'Setting up…';
-
-  var colors = ['#5b5bff','#ff6b6b','#ffd166','#ff9f43','#a29bfe','#fd79a8','#74b9ff'];
-  var color  = colors[Math.floor(Math.random() * colors.length)];
-
-  api({ action: 'createUser', name: name, color: color },
-    function(user) {
-      localStorage.setItem('tc_userId',   user.userId);
-      localStorage.setItem('tc_userName', user.name);
-      localStorage.setItem('tc_color',    user.color);
-      S.currentUser = user.userId;
-      S.isAdmin     = false;
-      document.getElementById('onboard-overlay').classList.add('hidden');
-      startApp();
-    },
-    function(err) {
-      // Show error to user with retry option
-      btn.disabled   = false;
-      btn.textContent = 'Start Chatting →';
-      errEl.textContent = '⚠ ' + err;
-      errEl.style.color = 'var(--coral)';
-      console.error('[Onboard fail]', err);
-    }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   START APP  (after identity is known)
-══════════════════════════════════════════════ */
-function startApp() {
-  // Show/hide channel buttons
-  document.getElementById('add-room-btn').style.display     = S.isAdmin ? 'block' : 'none';
-  document.getElementById('request-room-btn').style.display = S.isAdmin ? 'none'  : 'block';
-
-  renderUserDisplay();
-
-  api({ action: 'getInit' },
-    function(data) {
-      S.users = data.users || [];
-      S.rooms = data.rooms || [];
-      S.currentRoom = S.rooms[0] ? S.rooms[0].roomId : null;
-      renderRooms();
-      renderChatHeader();
-      setSyncLabel('live');  // connected successfully — show live immediately
-      if (S.currentRoom) {
-        loadMessages(S.currentRoom, function() {
-          document.getElementById('loading-overlay').classList.add('hidden');
-          startPolling();
-        });
-      } else {
-        document.getElementById('loading-overlay').classList.add('hidden');
-      }
-    },
-    function(err) {
-      document.getElementById('loading-overlay').querySelector('p').textContent = '⚠ ' + err;
-    }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   POLLING
-══════════════════════════════════════════════ */
-function startPolling() {
-  if (S.pollTimer) clearInterval(S.pollTimer);
-  S.pollTimer = setInterval(poll, 4000);
-}
-
-// Consecutive fail counter — only show offline after 3 failures in a row
-var _pollFails = 0;
-
-function poll() {
-  if (!S.currentRoom || S.syncing) return;
-  S.syncing = true;
-  // Don't show "syncing" label — too noisy. Only show state changes.
-  api({ action:'getMessages', roomId:S.currentRoom, since:S.lastTs[S.currentRoom]||null },
-    function(msgs) {
-      S.syncing  = false;
-      _pollFails = 0;           // reset fail counter on success
-      setSyncLabel('live');
-      if (!msgs || !msgs.length) return;  // empty = no new msgs, not an error
-      var existing = S.messages[S.currentRoom] || [];
-      var seen = {};
-      existing.forEach(function(m){ seen[m.msgId]=true; });
-      var fresh = msgs.filter(function(m){ return !seen[m.msgId]; });
-      if (!fresh.length) return;
-      S.messages[S.currentRoom] = existing.concat(fresh);
-      S.lastTs[S.currentRoom]   = fresh[fresh.length-1].timestamp;
-      renderMessages(); renderRooms();
-    },
-    function(err) {
-      S.syncing = false;
-      _pollFails++;
-      // Only show offline after 3 consecutive failures (avoids false alarms)
-      if (_pollFails >= 3) {
-        setSyncLabel('offline');
-      }
-      // else: keep showing 'live' for brief blips
-    }
-  );
-}
-
-function setSyncLabel(t) {
-  var el = document.getElementById('sync-indicator');
-  if (!el) return;
-  el.textContent = t;
-  el.style.color = t==='live' ? 'var(--teal)' : t==='offline' ? 'var(--coral)' : 'var(--ink-3)';
-}
-
-function manualRefresh() {
-  loadMessages(S.currentRoom, function(){ showToast('Refreshed ✓'); });
-}
-
-/* ══════════════════════════════════════════════
-   MESSAGES
-══════════════════════════════════════════════ */
-function loadMessages(roomId, cb) {
-  api({ action:'getMessages', roomId:roomId, since:null },
-    function(msgs) {
-      S.messages[roomId] = msgs||[];
-      if (msgs&&msgs.length) S.lastTs[roomId] = msgs[msgs.length-1].timestamp;
-      renderMessages();
-      if (cb) cb();
-    },
-    function(err){ showToast('Load error: '+err); if(cb) cb(); }
-  );
-}
-
-function sendMessage() {
-  var inp  = document.getElementById('msg-input');
-  var text = inp.value.trim();
-  if (!text || !S.currentUser || !S.currentRoom) return;
-  if (text.length > 2000) { showToast('Too long (max 2000)'); return; }
-
-  var uName = localStorage.getItem('tc_userName') || 'Unknown';
-  var btn   = document.getElementById('send-btn');
-  btn.disabled = true;
-
-  // Optimistic message
-  var temp = { msgId:'tmp_'+Date.now(), roomId:S.currentRoom, userId:S.currentUser,
-               userName:uName, text:text, timestamp:new Date().toISOString(),
-               reactions:{}, _pending:true };
-  if (!S.messages[S.currentRoom]) S.messages[S.currentRoom]=[];
-  S.messages[S.currentRoom].push(temp);
-  renderMessages();
-  inp.value=''; inp.style.height='auto';
-  document.getElementById('char-hint').textContent='';
-
-  api({ action:'sendMessage', roomId:S.currentRoom, userId:S.currentUser, userName:uName, text:text },
-    function(saved) {
-      btn.disabled = false;
-      var arr = S.messages[S.currentRoom];
-      var i   = arr.findIndex(function(m){ return m.msgId===temp.msgId; });
-      if (i>=0) arr[i] = saved;
-      S.lastTs[S.currentRoom] = saved.timestamp;
-      renderMessages(); renderRooms();
-    },
-    function(err) {
-      btn.disabled = false;
-      S.messages[S.currentRoom] = S.messages[S.currentRoom].filter(function(m){ return m.msgId!==temp.msgId; });
-      renderMessages();
-      showToast('Send failed: '+err);
-    }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   REACTIONS
-══════════════════════════════════════════════ */
-function toggleReaction(msgId, emoji) {
-  var msg = (S.messages[S.currentRoom]||[]).find(function(m){ return m.msgId===msgId; });
-  if (!msg) return;
-  if (!msg.reactions) msg.reactions={};
-  if (!msg.reactions[emoji]) msg.reactions[emoji]=[];
-  var i = msg.reactions[emoji].indexOf(S.currentUser);
-  if (i>=0) { msg.reactions[emoji].splice(i,1); if(!msg.reactions[emoji].length) delete msg.reactions[emoji]; }
-  else msg.reactions[emoji].push(S.currentUser);
-  renderMessages();
-  api({ action:'addReaction', msgId:msgId, roomId:S.currentRoom, userId:S.currentUser, emoji:emoji },
-    function(r){ if(r.reactions){ msg.reactions=r.reactions; renderMessages(); } },
-    function(e){ showToast('Reaction error: '+e); }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   RENDER
-══════════════════════════════════════════════ */
-function renderUserDisplay() {
-  var name  = localStorage.getItem('tc_userName') || '?';
-  var color = localStorage.getItem('tc_color')    || '#5b5bff';
-  document.getElementById('user-name-label').textContent = name + (S.isAdmin ? ' 👑' : '');
-  var av = document.getElementById('user-avatar');
-  av.textContent  = getInitials(name);
-  av.style.background = color;
-}
-
-function renderRooms() {
-  var list = document.getElementById('rooms-list');
-  list.innerHTML = '';
-  S.rooms.forEach(function(room) {
-    var msgs = S.messages[room.roomId]||[];
-    var prev = msgs.length ? escH(msgs[msgs.length-1].userName+': '+msgs[msgs.length-1].text.slice(0,26)+'…') : escH(room.description||'');
-    var badge = (S.unread[room.roomId]||0) > 0 ? '<span class="unread-badge">'+S.unread[room.roomId]+'</span>' : '';
-    var div = document.createElement('div');
-    div.className = 'room-item'+(room.roomId===S.currentRoom?' active':'');
-    div.innerHTML = '<div class="room-icon">'+escH(room.icon||'💬')+'</div>'
-      +'<div class="room-info"><div class="room-name">'+escH(room.name)+'</div>'
-      +'<div class="room-preview">'+prev+'</div></div>'+badge;
-    div.onclick = function(){ switchRoom(room.roomId); };
-    list.appendChild(div);
+  .catch(function(err) {
+    if (fail) fail(err);
+    else console.warn('[API Error]', err);
   });
 }
 
-function renderChatHeader() {
-  var r = S.rooms.find(function(r){ return r.roomId===S.currentRoom; });
-  if (!r) return;
-  document.getElementById('chat-room-icon').textContent = r.icon||'💬';
-  document.getElementById('chat-room-name').textContent = '# '+r.name;
-  document.getElementById('chat-room-desc').textContent = r.description||'';
+/* ══════════════════════════════════════════════
+   PI NETWORK AUTH
+══════════════════════════════════════════════ */
+function initPiSdkIfAvailable() {
+  if (typeof window.Pi === 'undefined' || !window.Pi || typeof window.Pi.init !== 'function') {
+    return false;
+  }
+  if (PI_READY) return true;
+  try {
+    window.Pi.init({ version: '2.0', sandbox: false });
+    PI_READY = true;
+    return true;
+  } catch (err) {
+    console.error('[Pi Init Error]', err);
+    return false;
+  }
 }
 
-function renderMessages() {
-  var wrap = document.getElementById('messages-wrap');
-  var atBot = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
-  var msgs  = S.messages[S.currentRoom]||[];
-  var q     = S.searchQuery;
+function onIncompletePaymentFound(payment) {
+  console.log('[Incomplete Payment]', payment);
+}
 
-  if (!msgs.length) {
-    wrap.innerHTML = '<div id="empty-state"><div class="big">💬</div><p>No messages yet — say hello!</p></div>';
-    return;
-  }
-
-  var html = '', lastD = '';
-  msgs.forEach(function(m) {
-    var d = fmtDate(m.timestamp);
-    if (d!==lastD) { html+='<div class="date-sep"><span>'+d+'</span></div>'; lastD=d; }
-
-    var uColor = getUserColor(m.userName);
-    var isMine = m.userId===S.currentUser;
-    var pend   = m._pending?' style="opacity:.55"':'';
-
-    // reactions
-    var reacts = '';
-    if (m.reactions && Object.keys(m.reactions).length) {
-      reacts = '<div class="msg-reactions">';
-      Object.keys(m.reactions).forEach(function(e){
-        var mine = m.reactions[e].indexOf(S.currentUser)>=0?' mine-react':'';
-        reacts += '<span class="reaction-pill'+mine+'" onclick="toggleReaction(\''+m.msgId+'\',\''+e+'\')">'+e+'<span class="reaction-count">'+m.reactions[e].length+'</span></span>';
-      });
-      reacts += '</div>';
-    }
-
-    // quick react
-    var qr = '<div class="react-picker">';
-    ['👍','❤️','😂','🔥','😮','👏'].forEach(function(e){
-      qr += '<button class="react-btn" onclick="toggleReaction(\''+m.msgId+'\',\''+e+'\')">'+e+'</button>';
+async function verifyPiAccessToken(accessToken) {
+  if (!accessToken) return null;
+  try {
+    var response = await fetch('https://api.minepi.com/v2/me', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + accessToken }
     });
-    qr += '</div>';
-
-    // image
-    var img = '';
-    var iu  = extractImg(m.text);
-    if (iu) img = '<img class="msg-image" src="'+escH(iu)+'" loading="lazy" onerror="this.style.display=\'none\'"/>';
-
-    // text
-    var txt = mdRender(m.text);
-    if (q) { var re=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); txt=txt.replace(new RegExp('('+re+')','gi'),'<mark class="hi">$1</mark>'); }
-
-    html += '<div class="msg-row'+(isMine?' mine':'')+'" data-id="'+m.msgId+'"'+pend+'>'
-      +qr
-      +'<div class="msg-avatar" style="background:'+uColor+'">'+getInitials(m.userName)+'</div>'
-      +'<div><div class="msg-bubble">'
-      +'<div class="msg-sender">'+escH(m.userName)+'</div>'
-      +'<div class="msg-text">'+txt+'</div>'
-      +img+reacts
-      +'</div><div class="msg-meta"><span class="msg-time">'+fmtTime(m.timestamp)+'</span></div></div>'
-      +'</div>';
-  });
-
-  wrap.innerHTML = html;
-  if (atBot) wrap.scrollTop = wrap.scrollHeight;
-}
-
-function switchRoom(id) {
-  S.currentRoom = id;
-  delete S.unread[id];
-  renderRooms(); renderChatHeader();
-  if (S.messages[id]) { renderMessages(); }
-  else {
-    document.getElementById('messages-wrap').innerHTML='<div id="empty-state"><div class="big">⏳</div><p>Loading…</p></div>';
-    loadMessages(id);
-  }
-  closeSidebar();
-  document.getElementById('msg-input').focus();
-}
-
-/* ══════════════════════════════════════════════
-   ADMIN — Logo tap 5x → PIN → Admin panel
-══════════════════════════════════════════════ */
-function handleLogoTap() {
-  // Shiva opens admin panel directly — no PIN
-  if (S.isAdmin) { openAdminPanel(); return; }
-
-  // Others: 5 taps → PIN prompt
-  S.logoTaps++;
-  clearTimeout(S.logoTimer);
-  var lm = document.getElementById('logo-mark');
-  lm.style.transform = 'scale(1.35)';
-  setTimeout(function(){ lm.style.transform=''; }, 150);
-
-  if (S.logoTaps >= 5) {
-    S.logoTaps = 0;
-    openPinModal();
-  } else {
-    S.logoTimer = setTimeout(function(){ S.logoTaps=0; }, 2500);
+    if (!response.ok) return null;
+    var userData = await response.json();
+    if (userData && userData.username) {
+      localStorage.setItem('pi_verified_user', JSON.stringify(userData));
+    }
+    return userData;
+  } catch (err) {
+    console.warn('[Pi Verify Note]', err);
+    return null;
   }
 }
 
-function openPinModal() {
-  document.getElementById('pin-input').value = '';
-  document.getElementById('pin-error').textContent = '';
-  document.getElementById('pin-overlay').classList.add('open');
-  setTimeout(function(){ document.getElementById('pin-input').focus(); }, 100);
+function applyPiIdentity(userObj) {
+  if (!userObj || !userObj.username) return;
+  var cleanName = String(userObj.username).trim();
+  var piId = 'pi_' + (userObj.uid || cleanName);
+  var existingColor = localStorage.getItem('tc_color') || '#2ee8c0';
+
+  localStorage.setItem('tc_userId', piId);
+  localStorage.setItem('tc_userName', cleanName);
+  localStorage.setItem('tc_color', existingColor);
+
+  S.currentUser = {
+    id: piId,
+    name: cleanName,
+    color: existingColor
+  };
+
+  var onboardEl = document.getElementById('onboard-overlay');
+  if (onboardEl) onboardEl.classList.add('hidden');
+
+  if (typeof renderUserPanel === 'function') renderUserPanel();
+  if (typeof updateAdminButton === 'function') updateAdminButton();
+  if (typeof showToast === 'function') showToast('Signed in as @' + cleanName);
 }
 
-function closePinModal() {
-  document.getElementById('pin-overlay').classList.remove('open');
-}
+async function authenticatePiUser() {
+  var sdkReady = initPiSdkIfAvailable();
+  if (!sdkReady || typeof window.Pi.authenticate !== 'function') {
+    if (typeof showToast === 'function') {
+      showToast('Open in Pi Browser to sign in with Pi');
+    }
+    return;
+  }
 
-function submitPin() {
-  var pin = document.getElementById('pin-input').value;
-  if (pin === ADMIN_PIN) {
-    closePinModal();
-    S.isAdmin = true;
-    document.getElementById('add-room-btn').style.display     = 'block';
-    document.getElementById('request-room-btn').style.display = 'none';
-    renderUserDisplay();
-    openAdminPanel();
-  } else {
-    document.getElementById('pin-error').textContent = 'Wrong PIN — try again';
-    document.getElementById('pin-input').value = '';
-    document.getElementById('pin-input').focus();
+  try {
+    var scopes = ['username'];
+    var authResult = await window.Pi.authenticate(scopes, onIncompletePaymentFound);
+    if (!authResult || !authResult.user || !authResult.user.username) {
+      throw new Error('Missing Pi user data');
+    }
+
+    PI_USER = authResult.user;
+    PI_ACCESS_TOKEN = authResult.accessToken || '';
+
+    localStorage.setItem('pi_user', JSON.stringify(PI_USER));
+    if (PI_ACCESS_TOKEN) {
+      localStorage.setItem('pi_access_token', PI_ACCESS_TOKEN);
+      await verifyPiAccessToken(PI_ACCESS_TOKEN);
+    }
+
+    applyPiIdentity(PI_USER);
+  } catch (err) {
+    console.error('[Pi Auth Failed]', err);
+    if (typeof showToast === 'function') {
+      showToast('Pi sign-in cancelled or unavailable');
+    }
   }
 }
 
-function openAdminPanel() {
-  document.getElementById('admin-overlay').classList.add('open');
-  loadPendingRequests();
+async function manualPiLogin() {
+  await authenticatePiUser();
 }
 
-function closeAdminPanel() {
-  document.getElementById('admin-overlay').classList.remove('open');
-}
-
-function loadPendingRequests() {
-  var list = document.getElementById('admin-requests-list');
-  list.innerHTML = '<p style="color:var(--ink-3);font-size:13px">Loading…</p>';
-  api({ action:'getChannelRequests' },
-    function(reqs) {
-      if (!reqs||!reqs.length) { list.innerHTML='<p style="color:var(--ink-3);font-size:13px">No pending requests 🎉</p>'; return; }
-      list.innerHTML='';
-      reqs.forEach(function(r){
-        var c=document.createElement('div');
-        c.className='request-card';
-        c.innerHTML='<div class="req-name"># '+escH(r.name)+'</div>'
-          +'<div class="req-meta">By <strong>'+escH(r.requestedBy||'')+'</strong>'+(r.desc?' · '+escH(r.desc):'')+' </div>'
-          +'<div class="request-actions">'
-          +'<button class="req-approve" onclick="approveReq(\''+r.reqId+'\',\''+escH(r.name)+'\',\''+escH(r.desc||'')+'\')">✓ Approve</button>'
-          +'<button class="req-reject"  onclick="rejectReq(\''+r.reqId+'\')">✕ Reject</button>'
-          +'</div>';
-        list.appendChild(c);
-      });
-    },
-    function(e){ list.innerHTML='<p style="color:var(--coral);font-size:13px">'+e+'</p>'; }
-  );
-}
-
-function approveReq(reqId, name, desc) {
-  api({ action:'approveChannel', reqId:reqId, name:name, desc:desc, icon:'💬' },
-    function(room){ S.rooms.push(room); renderRooms(); showToast('#'+room.name+' approved ✅'); loadPendingRequests(); },
-    function(e){ showToast('Error: '+e); }
-  );
-}
-
-function rejectReq(reqId) {
-  api({ action:'rejectChannel', reqId:reqId },
-    function(){ showToast('Request rejected'); loadPendingRequests(); },
-    function(e){ showToast('Error: '+e); }
-  );
-}
-
-function adminCreateRoom() {
-  var name = document.getElementById('a-name').value.trim();
-  var desc = document.getElementById('a-desc').value.trim();
-  var icon = document.getElementById('a-icon').value.trim()||'💬';
-  if (!name) { showToast('Enter a name'); return; }
-  api({ action:'createRoom', name:name, icon:icon, desc:desc },
-    function(room){
-      S.rooms.push(room); S.currentRoom=room.roomId; S.messages[room.roomId]=[];
-      renderRooms(); renderChatHeader(); renderMessages();
-      document.getElementById('a-name').value='';
-      document.getElementById('a-desc').value='';
-      document.getElementById('a-icon').value='';
-      showToast('Channel #'+room.name+' created ✅');
-    },
-    function(e){ showToast('Error: '+e); }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   CHANNEL REQUEST
-══════════════════════════════════════════════ */
-function openRequestModal() {
-  document.getElementById('request-overlay').classList.add('open');
-  setTimeout(function(){ document.getElementById('req-name').focus(); },100);
-}
-function closeRequestModal() {
-  document.getElementById('request-overlay').classList.remove('open');
-}
-function submitChannelRequest() {
-  var name = document.getElementById('req-name').value.trim();
-  var desc = document.getElementById('req-desc').value.trim();
-  if (!name) { showToast('Enter a channel name'); return; }
-  var uName = localStorage.getItem('tc_userName')||'Unknown';
-  api({ action:'requestChannel', name:name, desc:desc, requestedBy:uName, userId:S.currentUser },
-    function(){ closeRequestModal(); showToast('Request sent! Admin will review 👍');
-      document.getElementById('req-name').value=''; document.getElementById('req-desc').value=''; },
-    function(e){ showToast('Error: '+e); }
-  );
-}
-
-/* ══════════════════════════════════════════════
-   EMOJI PICKER
-══════════════════════════════════════════════ */
-var EMOJIS=['😀','😂','🥰','😎','🤔','😅','🙌','👏','🔥','❤️','✨','🎉','👍','👎','💯','🚀','💻','🎨','📦','🌈','🍕','☕','🎮','🎧','🌍','🤖','💡','⚡','🦄','🐱','👋','🤝','🙏','💪','😤','🥳','😴','🤯','🎯','✅','❌','⚠️','📣','💬','📝','🔗','⭐','🌙','☀️','🌊'];
-function toggleEmojiPicker(e) {
-  e.stopPropagation();
-  var p=document.getElementById('emoji-picker');
-  if(!p.innerHTML) p.innerHTML=EMOJIS.map(function(em){ return '<button class="emoji-btn" onclick="insertEmoji(\''+em+'\')">'+em+'</button>'; }).join('');
-  p.classList.toggle('open');
-}
-function insertEmoji(em) {
-  var inp=document.getElementById('msg-input');
-  var s=inp.selectionStart,e=inp.selectionEnd;
-  inp.value=inp.value.slice(0,s)+em+inp.value.slice(e);
-  inp.setSelectionRange(s+em.length,s+em.length);
-  inp.focus();
-  document.getElementById('emoji-picker').classList.remove('open');
-}
-document.addEventListener('click',function(e){ var p=document.getElementById('emoji-picker'); if(p&&!p.contains(e.target)) p.classList.remove('open'); });
-
-/* ══════════════════════════════════════════════
-   HELPERS
-══════════════════════════════════════════════ */
-function getUserColor(name) {
-  var u = S.users.find(function(u){ return u.name===name; });
-  return u ? (u.color||'#5b5bff') : '#5b5bff';
-}
-function getInitials(n) { return (n||'?').split(' ').map(function(w){ return w[0]; }).join('').toUpperCase().slice(0,2); }
-function fmtTime(ts)    { return new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}); }
-function fmtDate(ts)    {
-  var d=new Date(ts),t=new Date(),diff=t-d;
-  if(diff<86400000&&d.getDate()===t.getDate()) return 'Today';
-  if(diff<172800000) return 'Yesterday';
-  return d.toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'});
-}
-function extractImg(text) { var t=(text||'').trim(); return /^https?:\/\/.+\.(jpg|jpeg|png|gif|webp|svg)(\?.*)?$/i.test(t)?t:null; }
-function mdRender(text) {
-  var s=text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  s=s.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
-  s=s.replace(/\*(.+?)\*/g,'<em>$1</em>');
-  s=s.replace(/`(.+?)`/g,'<code>$1</code>');
-  return s;
-}
-function escH(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-function handleInputKey(e) { if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendMessage(); } }
-function handleInputChange() {
-  var inp=document.getElementById('msg-input');
-  inp.style.height='auto'; inp.style.height=Math.min(inp.scrollHeight,120)+'px';
-  var len=inp.value.length, hint=document.getElementById('char-hint');
-  hint.textContent=len>1800?(len+'/2000'):'';
-  hint.style.color=len>1950?'var(--coral)':'var(--gold)';
-}
-function handleSearch(q) { S.searchQuery=q.toLowerCase().trim(); renderMessages(); }
-function toggleTheme()   { S.theme=S.theme==='dark'?'light':'dark'; applyTheme(S.theme); localStorage.setItem('tc_theme',S.theme); }
-function applyTheme(t)   { document.documentElement.setAttribute('data-theme',t); document.getElementById('theme-btn').textContent=t==='dark'?'🌙':'☀️'; }
-function openSidebar()   { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-backdrop').classList.add('open'); }
-function closeSidebar()  { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-backdrop').classList.remove('open'); }
-function showToast(msg)  { var t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); },2800); }
-
-document.addEventListener('keydown',function(e){
-  if(e.ctrlKey&&e.key==='k'){ e.preventDefault(); document.getElementById('search-input').focus(); }
-  if(e.key==='Escape'){ closePinModal(); closeAdminPanel(); closeRequestModal(); document.getElementById('emoji-picker').classList.remove('open'); }
+window.addEventListener('DOMContentLoaded', function () {
+  initPiSdkIfAvailable();
 });
-
-/* ══════════════════════════════════════════════
-   SERVICE WORKER
-══════════════════════════════════════════════ */
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('sw.js').catch(function(){});
-  });
-}
 </script>
 </body>
 </html>
