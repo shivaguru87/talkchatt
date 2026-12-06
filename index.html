@@ -199,6 +199,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font
   transition:all var(--ease);width:calc(100% - 32px);display:block;
 }
 #add-room-btn{display:none}
+#add-room-btn.visible{display:block}
 #add-room-btn:hover{border-color:var(--teal);color:var(--teal)}
 #request-room-btn:hover{border-color:var(--gold);color:var(--gold)}
 
@@ -507,6 +508,10 @@ var GAS_URL      = 'https://script.google.com/macros/s/AKfycbwXHkiTgpLc9TvwdfTcD
 var OWNER_ID     = 'ccca4bf0f307470a';   // Shiva's permanent user ID
 var ADMIN_PIN    = 'vihaan2025';           // Change this to your secret PIN
 
+var POLL_MS      = 4000;
+var COLORS       = ['#5b5bff','#ff6b6b','#2ee8c0','#ffd166','#ff9f43','#a29bfe','#fd79a8','#55efc4'];
+var EMOJIS       = ['😀','😂','🥰','😎','🤔','😅','🙌','👏','🔥','❤️','✨','🎉','👍','👎','💯','🚀','💻','🎨','📦','🌈','🍕','☕','🎮','🎧','🌍','🤖','💡','⚡','🦄','🐱','👋','🤝','🙏','💪','😤','🥳','😴','🤯','🎯','✅','❌','⚠️','📣','💬','📝','🔗','⭐','🌙','☀️','🌊'];
+
 /* ══════════════════════════════════════════════
    STATE
 ══════════════════════════════════════════════ */
@@ -536,9 +541,9 @@ function noop() {}
 /* ══════════════════════════════════════════════
    API
    Key points for GAS cross-origin calls:
-   1. Content-Type must be text/plain to skip preflight
-   2. redirect:follow handles GAS 302 redirect
-   3. Parse response as text first (GAS quirk)
+1. Content-Type must be text/plain to skip preflight
+2. redirect:follow handles GAS 302 redirect
+3. Parse response as text first (GAS quirk)
 ══════════════════════════════════════════════ */
 function api(payload, ok, fail) {
   fetch(GAS_URL, {
@@ -568,6 +573,11 @@ function api(payload, ok, fail) {
 
     try {
       var parsed = JSON.parse(clean);
+      if (parsed && parsed.error) {
+        if (fail) fail(new Error(parsed.error));
+        else showToast('Error: ' + parsed.error);
+        return;
+      }
       (ok || noop)(parsed);
     } catch (parseErr) {
       (ok || noop)(clean);
@@ -641,6 +651,7 @@ function applyPiIdentity(userObj) {
 
   if (typeof renderUserPanel === 'function') renderUserPanel();
   if (typeof updateAdminButton === 'function') updateAdminButton();
+  if (typeof renderMessages === 'function') renderMessages();
   if (typeof showToast === 'function') showToast('Signed in as @' + cleanName);
 }
 
@@ -682,8 +693,678 @@ async function manualPiLogin() {
   await authenticatePiUser();
 }
 
-window.addEventListener('DOMContentLoaded', function () {
+/* ══════════════════════════════════════════════
+   INIT & ONBOARDING
+══════════════════════════════════════════════ */
+function init() {
+  var savedTheme = localStorage.getItem('tc_theme');
+  if (savedTheme) S.theme = savedTheme;
+  applyTheme(S.theme);
+
+  var savedPin = localStorage.getItem('tc_admin_pin');
+  if (savedPin && savedPin === ADMIN_PIN) {
+    S.isAdmin = true;
+  }
+
+  var savedId = localStorage.getItem('tc_userId');
+  var savedName = localStorage.getItem('tc_userName');
+  var savedColor = localStorage.getItem('tc_color') || '#2ee8c0';
+  if (savedId && savedName) {
+    S.currentUser = { id: savedId, name: savedName, color: savedColor };
+  }
+
+  updateAdminButton();
+  renderUserPanel();
+
+  api({ action: 'getInit' }, function(data) {
+    S.users = (data && data.users) || [];
+    S.rooms = (data && data.rooms) || [];
+
+    if (S.currentUser && S.currentUser.id === OWNER_ID) {
+      S.isAdmin = true;
+      updateAdminButton();
+    }
+
+    if (!S.currentUser) {
+      document.getElementById('loading-overlay').classList.add('hidden');
+      document.getElementById('onboard-overlay').classList.remove('hidden');
+      return;
+    }
+
+    document.getElementById('onboard-overlay').classList.add('hidden');
+    S.currentRoom = S.rooms[0] ? S.rooms[0].roomId : null;
+
+    renderRooms();
+    renderChatHeader();
+
+    if (S.currentRoom) {
+      loadMessages(S.currentRoom, function() {
+        document.getElementById('loading-overlay').classList.add('hidden');
+        startPolling();
+      });
+    } else {
+      document.getElementById('loading-overlay').classList.add('hidden');
+    }
+  }, function(err) {
+    document.getElementById('loading-overlay').querySelector('p').textContent =
+      'Connection issue: ' + (err && err.message ? err.message : 'Retrying…');
+    setTimeout(init, 3000);
+  });
+}
+
+function submitOnboard() {
+  var inp = document.getElementById('onboard-name');
+  var errEl = document.getElementById('onboard-error');
+  var btn = document.getElementById('onboard-btn');
+  var name = inp.value.trim();
+
+  if (!name) {
+    errEl.textContent = 'Please enter your name.';
+    return;
+  }
+  errEl.textContent = '';
+  btn.disabled = true;
+
+  var color = COLORS[Math.floor(Math.random() * COLORS.length)];
+  api({ action: 'createUser', name: name, color: color }, function(user) {
+    var uid = (user && (user.userId || user.id)) || ('u_' + Date.now());
+    var uname = (user && user.name) || name;
+    var ucolor = (user && user.color) || color;
+
+    localStorage.setItem('tc_userId', uid);
+    localStorage.setItem('tc_userName', uname);
+    localStorage.setItem('tc_color', ucolor);
+
+    S.currentUser = { id: uid, name: uname, color: ucolor };
+    if (uid === OWNER_ID) S.isAdmin = true;
+
+    document.getElementById('onboard-overlay').classList.add('hidden');
+    renderUserPanel();
+    updateAdminButton();
+
+    S.currentRoom = S.rooms[0] ? S.rooms[0].roomId : null;
+    renderRooms();
+    renderChatHeader();
+    if (S.currentRoom) {
+      loadMessages(S.currentRoom);
+      startPolling();
+    }
+    btn.disabled = false;
+  }, function(err) {
+    btn.disabled = false;
+    errEl.textContent = err && err.message ? err.message : 'Could not create user.';
+  });
+}
+
+/* ══════════════════════════════════════════════
+   POLLING & MESSAGES
+══════════════════════════════════════════════ */
+function startPolling() {
+  if (S.pollTimer) clearInterval(S.pollTimer);
+  S.pollTimer = setInterval(function() { pollMessages(); }, POLL_MS);
+}
+
+function pollMessages() {
+  if (!S.currentRoom || S.syncing) return;
+  S.syncing = true;
+  setSyncIndicator('syncing…');
+
+  var since = S.lastTs[S.currentRoom] || null;
+  api({ action: 'getMessages', roomId: S.currentRoom, since: since }, function(msgs) {
+    S.syncing = false;
+    setSyncIndicator('live');
+    if (!Array.isArray(msgs) || msgs.length === 0) return;
+
+    var existing = S.messages[S.currentRoom] || [];
+    var existingIds = {};
+    existing.forEach(function(m) { existingIds[m.msgId] = true; });
+
+    var newMsgs = msgs.filter(function(m) { return !existingIds[m.msgId]; });
+    if (newMsgs.length === 0) return;
+
+    S.messages[S.currentRoom] = existing.concat(newMsgs);
+    S.lastTs[S.currentRoom] = newMsgs[newMsgs.length - 1].timestamp;
+
+    renderMessages();
+    renderRooms();
+  }, function() {
+    S.syncing = false;
+    setSyncIndicator('offline');
+  });
+}
+
+function setSyncIndicator(text) {
+  var el = document.getElementById('sync-indicator');
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = text === 'live' ? 'var(--teal)' : text === 'offline' ? 'var(--coral)' : 'var(--ink-3)';
+}
+
+function manualRefresh() {
+  if (!S.currentRoom) return;
+  loadMessages(S.currentRoom, function() { showToast('Refreshed ✓'); });
+}
+
+function loadMessages(roomId, cb) {
+  api({ action: 'getMessages', roomId: roomId, since: null }, function(msgs) {
+    S.messages[roomId] = Array.isArray(msgs) ? msgs : [];
+    if (S.messages[roomId].length > 0) {
+      S.lastTs[roomId] = S.messages[roomId][S.messages[roomId].length - 1].timestamp;
+    }
+    renderMessages();
+    if (cb) cb();
+  }, function(err) {
+    showToast('Error loading messages: ' + (err && err.message ? err.message : err));
+    if (cb) cb();
+  });
+}
+
+function sendMessage() {
+  var input = document.getElementById('msg-input');
+  var text = input.value.trim();
+  if (!text || !S.currentUser || !S.currentRoom) return;
+  if (text.length > 2000) { showToast('Message too long (max 2000 chars)'); return; }
+
+  var btn = document.getElementById('send-btn');
+  btn.disabled = true;
+
+  var tempMsg = {
+    msgId:     'temp_' + Date.now(),
+    roomId:    S.currentRoom,
+    userId:    S.currentUser.id,
+    userName:  S.currentUser.name,
+    text:      text,
+    timestamp: new Date().toISOString(),
+    reactions: {},
+    _pending:  true,
+  };
+  if (!S.messages[S.currentRoom]) S.messages[S.currentRoom] = [];
+  S.messages[S.currentRoom].push(tempMsg);
+  renderMessages();
+
+  input.value = '';
+  input.style.height = 'auto';
+  document.getElementById('char-hint').textContent = '';
+
+  api({
+    action:   'sendMessage',
+    roomId:   S.currentRoom,
+    userId:   S.currentUser.id,
+    userName: S.currentUser.name,
+    text:     text,
+  }, function(saved) {
+    btn.disabled = false;
+    var msgs = S.messages[S.currentRoom] || [];
+    var idx = msgs.findIndex(function(m) { return m.msgId === tempMsg.msgId; });
+    if (idx >= 0 && saved) msgs[idx] = saved;
+    if (saved && saved.timestamp) S.lastTs[S.currentRoom] = saved.timestamp;
+    renderMessages();
+    renderRooms();
+  }, function(err) {
+    btn.disabled = false;
+    S.messages[S.currentRoom] = (S.messages[S.currentRoom] || []).filter(function(m) {
+      return m.msgId !== tempMsg.msgId;
+    });
+    renderMessages();
+    showToast('Failed to send: ' + (err && err.message ? err.message : err));
+  });
+}
+
+function toggleReaction(msgId, emoji) {
+  if (!S.currentUser) return;
+  var msgs = S.messages[S.currentRoom] || [];
+  var msg = msgs.find(function(m) { return m.msgId === msgId; });
+  if (!msg) return;
+
+  if (!msg.reactions) msg.reactions = {};
+  if (!msg.reactions[emoji]) msg.reactions[emoji] = [];
+  var idx = msg.reactions[emoji].indexOf(S.currentUser.id);
+  if (idx >= 0) {
+    msg.reactions[emoji].splice(idx, 1);
+    if (msg.reactions[emoji].length === 0) delete msg.reactions[emoji];
+  } else {
+    msg.reactions[emoji].push(S.currentUser.id);
+  }
+  renderMessages();
+
+  api({
+    action: 'addReaction',
+    msgId:  msgId,
+    roomId: S.currentRoom,
+    userId: S.currentUser.id,
+    emoji:  emoji,
+  }, function(res) {
+    if (res && res.reactions) { msg.reactions = res.reactions; renderMessages(); }
+  }, function(err) {
+    showToast('Reaction failed: ' + (err && err.message ? err.message : err));
+  });
+}
+
+function switchRoom(roomId) {
+  S.currentRoom = roomId;
+  delete S.unread[roomId];
+  renderRooms();
+  renderChatHeader();
+
+  if (S.messages[roomId]) {
+    renderMessages();
+  } else {
+    document.getElementById('messages-wrap').innerHTML = '<div id="empty-state"><div class="big">⏳</div><p>Loading…</p></div>';
+    loadMessages(roomId);
+  }
+  closeSidebar();
+  document.getElementById('msg-input').focus();
+}
+
+/* ══════════════════════════════════════════════
+   RENDER
+══════════════════════════════════════════════ */
+function renderUserPanel() {
+  var nameEl = document.getElementById('user-name-label');
+  var avEl = document.getElementById('user-avatar');
+  if (!nameEl || !avEl) return;
+
+  if (!S.currentUser) {
+    nameEl.textContent = 'Guest';
+    avEl.textContent = '?';
+    avEl.style.background = 'var(--teal)';
+    return;
+  }
+  nameEl.textContent = S.currentUser.name;
+  avEl.textContent = getInitials(S.currentUser.name);
+  avEl.style.background = S.currentUser.color || 'var(--teal)';
+}
+
+function updateAdminButton() {
+  var addBtn = document.getElementById('add-room-btn');
+  var reqBtn = document.getElementById('request-room-btn');
+  if (!addBtn) return;
+  if (S.isAdmin) {
+    addBtn.classList.add('visible');
+    if (reqBtn) reqBtn.style.display = 'none';
+  } else {
+    addBtn.classList.remove('visible');
+    if (reqBtn) reqBtn.style.display = 'block';
+  }
+}
+
+function renderRooms() {
+  var list = document.getElementById('rooms-list');
+  if (!list) return;
+  list.innerHTML = '';
+
+  S.rooms.forEach(function(room) {
+    var msgs = S.messages[room.roomId] || [];
+    var preview = '';
+    if (msgs.length > 0) {
+      var last = msgs[msgs.length - 1];
+      preview = escHtml(last.userName + ': ' + last.text.slice(0, 28) + (last.text.length > 28 ? '…' : ''));
+    } else {
+      preview = escHtml(room.description || '');
+    }
+    var unread = S.unread[room.roomId] || 0;
+    var badge = unread > 0 ? '<span class="unread-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '';
+    var active = room.roomId === S.currentRoom ? ' active' : '';
+
+    var div = document.createElement('div');
+    div.className = 'room-item' + active;
+    div.innerHTML = '<div class="room-icon">' + escHtml(room.icon || '💬') + '</div>'
+      + '<div class="room-info"><div class="room-name">' + escHtml(room.name) + '</div>'
+      + '<div class="room-preview">' + preview + '</div></div>' + badge;
+    div.addEventListener('click', function() { switchRoom(room.roomId); });
+    list.appendChild(div);
+  });
+}
+
+function renderChatHeader() {
+  var room = S.rooms.find(function(r) { return r.roomId === S.currentRoom; });
+  if (!room) return;
+  document.getElementById('chat-room-icon').textContent = room.icon || '💬';
+  document.getElementById('chat-room-name').textContent = '# ' + room.name;
+  document.getElementById('chat-room-desc').textContent = room.description || '';
+}
+
+function renderMessages() {
+  var wrap = document.getElementById('messages-wrap');
+  if (!wrap) return;
+  var atBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
+
+  var msgs = S.messages[S.currentRoom] || [];
+  var query = S.searchQuery;
+
+  if (query) {
+    msgs = msgs.filter(function(m) {
+      return (m.text && m.text.toLowerCase().indexOf(query) !== -1)
+        || (m.userName && m.userName.toLowerCase().indexOf(query) !== -1);
+    });
+  }
+
+  if (msgs.length === 0) {
+    wrap.innerHTML = '<div id="empty-state"><div class="big">💬</div><p>'
+      + (query ? 'No matching messages.' : 'No messages yet — say hello!') + '</p></div>';
+    return;
+  }
+
+  var html = '';
+  var lastDate = '';
+  var myId = S.currentUser ? S.currentUser.id : null;
+
+  msgs.forEach(function(msg) {
+    var d = formatDate(msg.timestamp);
+    if (d !== lastDate) {
+      html += '<div class="date-sep"><span>' + d + '</span></div>';
+      lastDate = d;
+    }
+
+    var user = S.users.find(function(u) { return u.name === msg.userName; }) || { color: '#5b5bff' };
+    var isMine = myId && msg.userId === myId;
+    var color = user.color || '#5b5bff';
+    var initials = getInitials(msg.userName);
+    var timeStr = formatTime(msg.timestamp);
+    var pending = msg._pending ? ' style="opacity:.55"' : '';
+
+    var reactHtml = '';
+    if (msg.reactions && Object.keys(msg.reactions).length > 0) {
+      reactHtml = '<div class="msg-reactions">';
+      Object.keys(msg.reactions).forEach(function(emoji) {
+        var reactors = msg.reactions[emoji] || [];
+        var mine = myId && reactors.indexOf(myId) >= 0 ? ' mine-react' : '';
+        reactHtml += '<span class="reaction-pill' + mine + '" onclick="toggleReaction(\'' + msg.msgId + '\',\'' + emoji + '\')">'
+          + emoji + '<span class="reaction-count">' + reactors.length + '</span></span>';
+      });
+      reactHtml += '</div>';
+    }
+
+    var quickReact = '<div class="react-picker">';
+    ['👍','❤️','😂','🔥','😮','👏'].forEach(function(e) {
+      quickReact += '<button class="react-btn" onclick="toggleReaction(\'' + msg.msgId + '\',\'' + e + '\')">' + e + '</button>';
+    });
+    quickReact += '</div>';
+
+    var imgHtml = '';
+    var imgUrl = extractImageUrl(msg.text);
+    if (imgUrl) {
+      imgHtml = '<img class="msg-image" src="' + escHtml(imgUrl) + '" alt="image" loading="lazy" onerror="this.style.display=\'none\'"/>';
+    }
+
+    var displayText = renderMarkdown(msg.text);
+    if (query) {
+      var esc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      displayText = displayText.replace(new RegExp('(' + esc + ')', 'gi'), '<mark class="hi">$1</mark>');
+    }
+
+    html += '<div class="msg-row' + (isMine ? ' mine' : '') + '" data-id="' + msg.msgId + '"' + pending + '>'
+      + quickReact
+      + '<div class="msg-avatar" style="background:' + color + '">' + initials + '</div>'
+      + '<div>'
+      + '<div class="msg-bubble">'
+      + '<div class="msg-sender">' + escHtml(msg.userName) + '</div>'
+      + '<div class="msg-text">' + displayText + '</div>'
+      + imgHtml
+      + reactHtml
+      + '</div>'
+      + '<div class="msg-meta"><span class="msg-time">' + timeStr + '</span></div>'
+      + '</div>'
+      + '</div>';
+  });
+
+  wrap.innerHTML = html;
+  if (atBottom) wrap.scrollTop = wrap.scrollHeight;
+}
+
+/* ══════════════════════════════════════════════
+   ADMIN, PIN & CHANNEL REQUESTS
+══════════════════════════════════════════════ */
+function handleLogoTap() {
+  S.logoTaps += 1;
+  clearTimeout(S.logoTimer);
+  if (S.logoTaps >= 5) {
+    S.logoTaps = 0;
+    openPinModal();
+    return;
+  }
+  S.logoTimer = setTimeout(function() { S.logoTaps = 0; }, 1500);
+}
+
+function openPinModal() {
+  document.getElementById('pin-input').value = '';
+  document.getElementById('pin-error').textContent = '';
+  document.getElementById('pin-overlay').classList.add('open');
+  document.getElementById('pin-input').focus();
+}
+
+function closePinModal() {
+  document.getElementById('pin-overlay').classList.remove('open');
+}
+
+function submitPin() {
+  var val = document.getElementById('pin-input').value;
+  if (val === ADMIN_PIN) {
+    S.isAdmin = true;
+    localStorage.setItem('tc_admin_pin', val);
+    updateAdminButton();
+    closePinModal();
+    showToast('Admin unlocked 👑');
+  } else {
+    document.getElementById('pin-error').textContent = 'Incorrect PIN';
+  }
+}
+
+function openAdminPanel() {
+  if (!S.isAdmin) { openPinModal(); return; }
+  document.getElementById('admin-overlay').classList.add('open');
+  loadChannelRequests();
+}
+
+function closeAdminPanel() {
+  document.getElementById('admin-overlay').classList.remove('open');
+}
+
+function loadChannelRequests() {
+  var list = document.getElementById('admin-requests-list');
+  list.innerHTML = '<p style="color:var(--ink-3);font-size:13px">Loading…</p>';
+  api({ action: 'getChannelRequests' }, function(reqs) {
+    if (!Array.isArray(reqs) || reqs.length === 0) {
+      list.innerHTML = '<p style="color:var(--ink-3);font-size:13px">No pending requests.</p>';
+      return;
+    }
+    list.innerHTML = reqs.map(function(r) {
+      return '<div class="request-card">'
+        + '<div class="req-name">#' + escHtml(r.name || '') + '</div>'
+        + '<div class="req-meta">' + escHtml(r.desc || '') + ' — by ' + escHtml(r.requestedBy || 'User') + '</div>'
+        + '<div class="request-actions">'
+        + '<button class="req-approve" onclick="approveReq(\'' + escHtml(r.reqId) + '\',\'' + escHtml(r.name) + '\',\'' + escHtml(r.desc || '') + '\')">Approve</button>'
+        + '<button class="req-reject" onclick="rejectReq(\'' + escHtml(r.reqId) + '\')">Reject</button>'
+        + '</div></div>';
+    }).join('');
+  }, function() {
+    list.innerHTML = '<p style="color:var(--coral);font-size:13px">Failed to load requests.</p>';
+  });
+}
+
+function approveReq(reqId, name, desc) {
+  api({ action: 'approveChannel', reqId: reqId, name: name, desc: desc, icon: '💬' }, function(room) {
+    if (room && room.roomId) S.rooms.push(room);
+    renderRooms();
+    loadChannelRequests();
+    showToast('Approved #' + name);
+  });
+}
+
+function rejectReq(reqId) {
+  api({ action: 'rejectChannel', reqId: reqId }, function() {
+    loadChannelRequests();
+    showToast('Request rejected');
+  });
+}
+
+function adminCreateRoom() {
+  var name = document.getElementById('a-name').value.trim();
+  var desc = document.getElementById('a-desc').value.trim();
+  var icon = document.getElementById('a-icon').value.trim() || '💬';
+  if (!name) return;
+
+  api({ action: 'createRoom', name: name, icon: icon, desc: desc }, function(room) {
+    if (room && room.roomId) {
+      S.rooms.push(room);
+      S.currentRoom = room.roomId;
+      S.messages[room.roomId] = [];
+      renderRooms();
+      renderChatHeader();
+      renderMessages();
+    }
+    document.getElementById('a-name').value = '';
+    document.getElementById('a-desc').value = '';
+    document.getElementById('a-icon').value = '';
+    closeAdminPanel();
+    showToast('Created #' + name);
+  }, function(err) {
+    showToast('Error: ' + (err && err.message ? err.message : err));
+  });
+}
+
+function openRequestModal() {
+  document.getElementById('req-name').value = '';
+  document.getElementById('req-desc').value = '';
+  document.getElementById('request-overlay').classList.add('open');
+  document.getElementById('req-name').focus();
+}
+
+function closeRequestModal() {
+  document.getElementById('request-overlay').classList.remove('open');
+}
+
+function submitChannelRequest() {
+  var name = document.getElementById('req-name').value.trim();
+  var desc = document.getElementById('req-desc').value.trim();
+  if (!name) return;
+
+  api({
+    action: 'requestChannel',
+    name: name,
+    desc: desc,
+    requestedBy: S.currentUser ? S.currentUser.name : 'Anonymous',
+    userId: S.currentUser ? S.currentUser.id : '',
+  }, function() {
+    closeRequestModal();
+    showToast('Channel request sent ✓');
+  }, function(err) {
+    showToast('Error: ' + (err && err.message ? err.message : err));
+  });
+}
+
+/* ══════════════════════════════════════════════
+   EMOJI & HELPERS
+══════════════════════════════════════════════ */
+function toggleEmojiPicker(e) {
+  e.stopPropagation();
+  var p = document.getElementById('emoji-picker');
+  if (!p.innerHTML) {
+    p.innerHTML = EMOJIS.map(function(em) {
+      return '<button class="emoji-btn" onclick="insertEmoji(\'' + em + '\')">' + em + '</button>';
+    }).join('');
+  }
+  p.classList.toggle('open');
+}
+
+function insertEmoji(emoji) {
+  var inp = document.getElementById('msg-input');
+  var s = inp.selectionStart, en = inp.selectionEnd;
+  inp.value = inp.value.slice(0, s) + emoji + inp.value.slice(en);
+  var np = s + emoji.length;
+  inp.setSelectionRange(np, np);
+  inp.focus();
+  document.getElementById('emoji-picker').classList.remove('open');
+}
+
+document.addEventListener('click', function(e) {
+  var p = document.getElementById('emoji-picker');
+  if (p && !p.contains(e.target)) p.classList.remove('open');
+});
+
+function getInitials(name) {
+  return (name || '?').split(' ').map(function(w) { return w[0]; }).join('').toUpperCase().slice(0, 2);
+}
+function formatTime(ts) {
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function formatDate(ts) {
+  var d = new Date(ts), t = new Date();
+  var diff = t - d;
+  if (diff < 86400000 && d.getDate() === t.getDate()) return 'Today';
+  if (diff < 172800000) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+}
+function extractImageUrl(text) {
+  var t = (text || '').trim();
+  return /^https?:\/\/.+\.(jpg|jpeg|png|gif|webp|svg)(\?.*)?$/i.test(t) ? t : null;
+}
+function renderMarkdown(text) {
+  var s = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+  s = s.replace(/`(.+?)`/g, '<code>$1</code>');
+  return s;
+}
+function escHtml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function handleInputKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+}
+function handleInputChange() {
+  var inp = document.getElementById('msg-input');
+  inp.style.height = 'auto';
+  inp.style.height = Math.min(inp.scrollHeight, 120) + 'px';
+  var len = inp.value.length;
+  var hint = document.getElementById('char-hint');
+  hint.textContent = len > 1800 ? (len + '/2000') : '';
+  if (len > 1950) hint.style.color = 'var(--coral)';
+  else hint.style.color = 'var(--gold)';
+}
+function handleSearch(q) {
+  S.searchQuery = q.toLowerCase().trim();
+  renderMessages();
+}
+function toggleTheme() {
+  S.theme = S.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(S.theme);
+  localStorage.setItem('tc_theme', S.theme);
+}
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  var btn = document.getElementById('theme-btn');
+  if (btn) btn.textContent = t === 'dark' ? '🌙' : '☀️';
+}
+function openSidebar() {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebar-backdrop').classList.add('open');
+}
+function closeSidebar() {
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebar-backdrop').classList.remove('open');
+}
+function showToast(msg) {
+  var t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(function() { t.classList.remove('show'); }, 2800);
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.ctrlKey && e.key === 'k') { e.preventDefault(); document.getElementById('search-input').focus(); }
+  if (e.key === 'Escape') {
+    closePinModal();
+    closeAdminPanel();
+    closeRequestModal();
+    document.getElementById('emoji-picker').classList.remove('open');
+  }
+});
+
+window.addEventListener('DOMContentLoaded', function() {
   initPiSdkIfAvailable();
+  init();
 });
 </script>
 </body>
